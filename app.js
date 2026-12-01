@@ -114,6 +114,30 @@ const activeComps = () => comps().filter(c => !(S.settings.hidden || []).include
 const compOf = id => comps().find(c => c.id === id) || { id, name: id, color: '#8e8e93' };
 const eTotal = e => (+e.fee || 0) + (+e.bonus || 0) + (+e.tip || 0);
 const dSales = d => d ? d.entries.reduce((a, e) => a + eTotal(e), 0) : 0;
+const isQ = e => !!e.quest; // クエスト報酬（配達とは別に記録）
+const dQuest = d => d ? d.entries.filter(isQ).reduce((a, e) => a + eTotal(e), 0) : 0;
+const dDeliv = d => dSales(d) - dQuest(d); // 配達だけの売上（単価・時給の計算用）
+/* 日本の祝日（振替休日・国民の休日を含む） */
+const _hol = {};
+function jpHolidays(y) {
+  if (_hol[y]) return _hol[y];
+  const H = new Set(), k = (m, d) => `${y}-${pad(m)}-${pad(d)}`, add = (m, d) => H.add(k(m, d));
+  const nthMon = (m, n) => { const f = new Date(y, m - 1, 1).getDay(); return 1 + ((8 - f) % 7) + (n - 1) * 7; };
+  const eq = b => Math.floor(b + 0.242194 * (y - 1980) - Math.floor((y - 1980) / 4));
+  add(1, 1); add(1, nthMon(1, 2)); add(2, 11); if (y >= 2020) add(2, 23); add(3, eq(20.8431)); add(4, 29); add(5, 3); add(5, 4); add(5, 5);
+  if (y === 2020) { add(7, 23); add(7, 24); add(8, 10); } else if (y === 2021) { add(7, 22); add(7, 23); add(8, 8); } else { add(7, nthMon(7, 3)); add(8, 11); add(10, nthMon(10, 2)); }
+  add(9, nthMon(9, 3)); add(9, eq(23.2488)); add(11, 3); add(11, 23);
+  const base = [...H].sort();
+  for (const h of base) { const a = parseD(h); a.setDate(a.getDate() + 2); const mid = parseD(h); mid.setDate(mid.getDate() + 1); if (H.has(ymd(a)) && !H.has(ymd(mid)) && mid.getDay() !== 0) H.add(ymd(mid)); }
+  for (const h of base) { const d = parseD(h); if (d.getDay() !== 0) continue; do { d.setDate(d.getDate() + 1); } while (H.has(ymd(d))); H.add(ymd(d)); }
+  return (_hol[y] = H);
+}
+const isHoliday = date => jpHolidays(+date.slice(0, 4)).has(date);
+function goalFor(date) { // 曜日・祝日別の目標（未設定なら基本の目標）
+  const base = +S.settings.goal || 0, g = S.settings.goals; if (!g) return base;
+  const v = isHoliday(date) && g.hol !== '' && g.hol != null ? g.hol : g[parseD(date).getDay()];
+  return v === '' || v == null ? base : +v;
+}
 const dCount = d => d ? d.entries.reduce((a, e) => a + (+e.n || 0), 0) : 0;
 const dKm = d => { if (!d) return 0; if (d.km !== '' && d.km != null) return +d.km; return ((d.gpsM || 0) + (d.gpsEstM || 0)) / 1000; };
 function workIntervals(d, now = Date.now()) { // 休憩を除いた稼働区間 [[s,e],...]
@@ -334,7 +358,7 @@ function lastActivity() {
   return Math.max(t, GPS.lastMove || 0);
 }
 function checkGoal(date) {
-  const n = S.settings.notif, g = +S.settings.goal; if (!n.goal || !g) return;
+  const n = S.settings.notif, g = goalFor(date); if (!n.goal || !g) return;
   const d = getDay(date); if (!d) return; const s = dSales(d); d.flags = d.flags || {};
   if (s >= g && !d.flags.g100) { d.flags.g100 = 1; d.flags.g50 = 1; touch(date); notify('🎉 目標達成！', `今日の売上 ${yen(s)}（目標 ${yen(g)}）`, 'goal'); }
   else if (s >= g / 2 && !d.flags.g50) { d.flags.g50 = 1; touch(date); notify('折り返し地点！', `目標の半分を突破。あと ${yen(g - s)}`, 'goal'); }
@@ -380,10 +404,10 @@ async function flushDiscordQ() { const q = LS.get('dt.discordQ', []); if (!q.len
 const ALL_OPTS = { cnt: 1, time: 1, km: 1, goal: 1, comp: 1, memo: 1 };
 function compTotals(d) { const o = {}; for (const e of (d?.entries || [])) { const x = o[e.c] || (o[e.c] = { n: 0, s: 0 }); x.n += (+e.n || 0); x.s += eTotal(e); } return o; }
 function reportText(date, o) {
-  const d = getDay(date) || newDay(), dt = parseD(date), s = dSales(d), n = dCount(d), m = workMin(d), km = dKm(d), g = +S.settings.goal;
-  const L = [`【稼働報告】${dt.getMonth() + 1}/${dt.getDate()}（${WD[dt.getDay()]}）`, `💰 売上 ${yen(s)}`];
-  if (o.cnt) L.push(`📦 ${n}件${n ? `（平均 ${yen(s / n)}）` : ''}`);
-  if (o.time) L.push(`⏱ ${hm(m)}${m > 5 ? `（時給 ${yen(s / (m / 60))}）` : ''}`);
+  const d = getDay(date) || newDay(), dt = parseD(date), s = dSales(d), n = dCount(d), m = workMin(d), km = dKm(d), g = goalFor(date), q = dQuest(d), sd = s - q;
+  const L = [`【稼働報告】${dt.getMonth() + 1}/${dt.getDate()}（${WD[dt.getDay()]}）`, `💰 売上 ${yen(s)}${q ? `（うちクエスト ${yen(q)}）` : ''}`];
+  if (o.cnt) L.push(`📦 ${n}件${n ? `（平均 ${yen(sd / n)}）` : ''}`);
+  if (o.time) L.push(`⏱ ${hm(m)}${m > 5 ? `（時給 ${yen(sd / (m / 60))}）` : ''}`);
   if (o.km && km > 0) L.push(`🛵 ${km.toFixed(1)}km`);
   if (o.goal && g) L.push(`🎯 目標 ${yen(g)} → ${s >= g ? '達成！' : 'あと ' + yen(g - s)}`);
   if (o.comp) { const ct = compTotals(d); const ks = Object.keys(ct); if (ks.length) { L.push('', '▼ 会社別'); comps().filter(c => ct[c.id]).forEach(c => L.push(`・${c.name}　${ct[c.id].n}件　${yen(ct[c.id].s)}`)); } }
@@ -391,7 +415,7 @@ function reportText(date, o) {
   return L.join('\n');
 }
 function reportCanvas(date) {
-  const d = getDay(date) || newDay(), dt = parseD(date), s = dSales(d), n = dCount(d), m = workMin(d), km = dKm(d), g = +S.settings.goal;
+  const d = getDay(date) || newDay(), dt = parseD(date), s = dSales(d), n = dCount(d), m = workMin(d), km = dKm(d), g = goalFor(date), q = dQuest(d), sd = s - q;
   const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
   const F = '"Noto Sans JP",sans-serif', I = 'Inter,' + F;
   x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
@@ -402,7 +426,7 @@ function reportCanvas(date) {
   x.fillStyle = '#fff'; x.font = `900 160px ${I}`; x.fillText(yen(s), 70, 470);
   if (g) { x.fillStyle = '#1d1d20'; rr(x, 80, 510, W - 160, 18, 9); x.fill(); x.fillStyle = '#c8ff00'; rr(x, 80, 510, (W - 160) * Math.min(1, s / g), 18, 9); x.fill(); x.fillStyle = '#8e8e93'; x.font = `700 30px ${F}`; x.fillText(`目標 ${yen(g)}　${s >= g ? '達成！' : 'あと ' + yen(g - s)}`, 80, 580); }
   const box = (bx, by, l, v) => { x.fillStyle = '#151517'; rr(x, bx, by, 215, 150, 24); x.fill(); x.fillStyle = '#8e8e93'; x.font = `700 28px ${F}`; x.fillText(l, bx + 24, by + 50); x.fillStyle = '#fff'; x.font = `800 48px ${I}`; x.fillText(v, bx + 24, by + 118); };
-  box(80, 630, '件数', n + '件'); box(310, 630, '稼働', (m / 60).toFixed(1) + 'h'); box(540, 630, '時給', m > 5 ? yenK(s / (m / 60)) : '—'); box(770, 630, '距離', km > 0 ? km.toFixed(1) + 'km' : '—');
+  box(80, 630, '件数', n + '件'); box(310, 630, '稼働', (m / 60).toFixed(1) + 'h'); box(540, 630, '時給', m > 5 ? yenK(sd / (m / 60)) : '—'); box(770, 630, '距離', km > 0 ? km.toFixed(1) + 'km' : '—');
   let y = 880; const ct = compTotals(d);
   comps().filter(cc => ct[cc.id]).forEach(cc => { x.fillStyle = cc.color; x.beginPath(); x.arc(96, y - 12, 12, 0, 7); x.fill(); x.fillStyle = '#fff'; x.font = `700 38px ${F}`; x.textAlign = 'left'; x.fillText(cc.name, 128, y); x.textAlign = 'right'; x.fillText(`${ct[cc.id].n}件   ${yen(ct[cc.id].s)}`, W - 80, y); x.textAlign = 'left'; y += 70; });
   x.fillStyle = '#5a5a60'; x.font = `700 26px ${I}`; x.fillText('配達トラッカー', 80, H - 70);
@@ -439,16 +463,16 @@ function refresh(fromSync) { // 入力中は描き直さない
 
 /* ----- ホーム ----- */
 function heroHTML() {
-  const d = getDay(cur) || newDay(), s = dSales(d), n = dCount(d), m = workMin(d), km = dKm(d), g = +S.settings.goal;
+  const d = getDay(cur) || newDay(), s = dSales(d), n = dCount(d), m = workMin(d), km = dKm(d), g = goalFor(cur), q = dQuest(d), sd = s - q;
   const pct = g ? Math.min(100, s / g * 100) : 0;
-  return `<div class="lbl">TODAY'S SALES</div><div class="big n">${yen(s)}</div>
+  return `<div class="lbl">TODAY'S SALES</div><div class="big n">${yen(s)}</div>${q ? `<div class="sub" style="margin:-8px 0 12px">うちクエスト報酬 ${yen(q)}（単価・時給には含めない）</div>` : ''}
   <div class="grid4">
     <div class="st"><span>件数</span><b class="n">${n}</b></div>
-    <div class="st"><span>単価</span><b class="n">${n ? yenK(s / n) : '—'}</b></div>
-    <div class="st"><span>時給</span><b class="n">${m > 5 ? yenK(s / (m / 60)) : '—'}</b></div>
+    <div class="st"><span>単価</span><b class="n">${n ? yenK(sd / n) : '—'}</b></div>
+    <div class="st"><span>時給</span><b class="n">${m > 5 ? yenK(sd / (m / 60)) : '—'}</b></div>
     <div class="st"><span>距離</span><b class="n">${km > 0 ? km.toFixed(1) : '—'}<small style="font-size:11px"> km</small></b></div>
   </div>
-  ${g ? `<div class="bar"><div style="width:${pct}%"></div></div><div class="goalrow"><span>目標 ${yen(g)}</span><span>${s >= g ? '<b>達成 +' + yen(s - g) + '</b>' : 'あと <b class="n">' + yen(g - s) + '</b>'}</span></div>` : ''}`;
+  ${g ? `<div class="bar"><div style="width:${pct}%"></div></div><div class="goalrow"><span>目標 ${yen(g)}${isHoliday(cur) ? '（祝日）' : ''}</span><span>${s >= g ? '<b>達成 +' + yen(s - g) + '</b>' : 'あと <b class="n">' + yen(g - s) + '</b>'}</span></div>` : ''}`;
 }
 function timerHTML() {
   const d = getDay(cur) || newDay(); const st = wState(d); const m = workMin(d); const manual = d.work.manualMin != null && d.work.manualMin !== '';
@@ -493,7 +517,7 @@ function vHome() {
     ${Object.keys(ct).length ? comps().filter(c => ct[c.id]).map(c => `<div class="li"><span class="dot" style="background:${c.color}"></span><div class="grow"><b>${esc(c.name)}</b></div><span class="n sub">${ct[c.id].n}件</span><b class="n" style="min-width:84px;text-align:right">${yen(ct[c.id].s)}</b></div>`).join('') : '<div class="empty">下の「配達完了」で1件ずつ記録できます</div>'}
   </div>
   <div class="card"><h3>配達履歴 <span class="n" style="text-transform:none;letter-spacing:0">${ents.length}件の記録</span></h3>
-    ${ents.length ? ents.map(e => { const c = compOf(e.c); return `<div class="li" data-act="editEntry" data-id="${e.id}"><span class="n t" style="width:42px">${e.bulk ? 'まとめ' : hhmm(e.t)}</span><span class="dot" style="background:${c.color}"></span><div class="grow"><div>${esc(c.name)}${e.n > 1 ? ` ×${e.n}` : ''}${e.lat ? ' <span class="muted">📍</span>' : ''}</div>${e.tip || e.bonus ? `<div class="t">${e.tip ? 'チップ ' + yen(e.tip) : ''} ${e.bonus ? 'ボーナス ' + yen(e.bonus) : ''}</div>` : ''}</div><b class="n">${yen(eTotal(e))}</b></div>`; }).join('') : '<div class="empty">まだ記録がありません</div>'}
+    ${ents.length ? ents.map(e => { const c = compOf(e.c); return `<div class="li" data-act="editEntry" data-id="${e.id}"><span class="n t" style="width:42px">${e.bulk ? 'まとめ' : hhmm(e.t)}</span><span class="dot" style="background:${c.color}"></span><div class="grow"><div>${e.quest ? '<b style="color:var(--amber)">クエスト</b> ' : ''}${esc(c.name)}${e.n > 1 ? ` ×${e.n}` : ''}${e.lat ? ' <span class="muted">📍</span>' : ''}</div>${e.tip || e.bonus ? `<div class="t">${e.tip ? 'チップ ' + yen(e.tip) : ''} ${e.bonus ? 'ボーナス ' + yen(e.bonus) : ''}</div>` : ''}</div><b class="n">${yen(eTotal(e))}</b></div>`; }).join('') : '<div class="empty">まだ記録がありません</div>'}
   </div>
   <div class="card"><h3>距離・メモ</h3>
     <label class="f" style="margin-top:0">走行距離（km）— 空欄ならGPSの距離を使います</label>
@@ -556,7 +580,7 @@ async function drawMap() {
     if (mapPeriod === 'm1') { from = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)); to = ymd(new Date(now.getFullYear(), now.getMonth(), 0)); }
     if (mapPeriod === 'd90') { const f = new Date(); f.setDate(f.getDate() - 90); from = ymd(f); }
     const cells = {}; const GL = 0.004, GN = 0.005;
-    for (const [date, d] of allDays()) { if (date < from || date > to) continue; for (const e of d.entries) { if (!e.lat) continue; const k = Math.floor(e.lat / GL) + ':' + Math.floor(e.lng / GN); const c = cells[k] || (cells[k] = { lat: (Math.floor(e.lat / GL) + .5) * GL, lng: (Math.floor(e.lng / GN) + .5) * GN, s: 0, n: 0, hrs: Array(24).fill(0) }); c.s += eTotal(e); c.n += (+e.n || 1); c.hrs[new Date(e.t).getHours()] += eTotal(e); } }
+    for (const [date, d] of allDays()) { if (date < from || date > to) continue; for (const e of d.entries) { if (!e.lat || e.quest) continue; const k = Math.floor(e.lat / GL) + ':' + Math.floor(e.lng / GN); const c = cells[k] || (cells[k] = { lat: (Math.floor(e.lat / GL) + .5) * GL, lng: (Math.floor(e.lng / GN) + .5) * GN, s: 0, n: 0, hrs: Array(24).fill(0) }); c.s += eTotal(e); c.n += (+e.n || 1); c.hrs[new Date(e.t).getHours()] += eTotal(e); } }
     const arr = Object.values(cells); arr.forEach(c => c.a = c.s / c.n);
     const val = c => mapMetric === 's' ? c.s : mapMetric === 'n' ? c.n : c.a;
     const mx = Math.max(1, ...arr.map(val)); const layers = [];
@@ -576,10 +600,10 @@ async function drawMap() {
 
 /* ----- 分析 ----- */
 function monthAgg(k) {
-  const m = S.months[k] || { days: {}, expenses: [] }; let s = 0, n = 0, min = 0, km = 0, wd = 0; const byC = {};
-  for (const dk in m.days) { const d = m.days[dk]; const ds = dSales(d); s += ds; n += dCount(d); min += workMin(d); km += dKm(d); if (ds > 0) wd++; const ct = compTotals(d); for (const c in ct) { byC[c] = byC[c] || { n: 0, s: 0 }; byC[c].n += ct[c].n; byC[c].s += ct[c].s; } }
+  const m = S.months[k] || { days: {}, expenses: [] }; let s = 0, sd = 0, n = 0, min = 0, km = 0, wd = 0; const byC = {};
+  for (const dk in m.days) { const d = m.days[dk]; const ds = dSales(d); s += ds; sd += dDeliv(d); n += dCount(d); min += workMin(d); km += dKm(d); if (ds > 0) wd++; const ct = compTotals(d); for (const c in ct) { byC[c] = byC[c] || { n: 0, s: 0 }; byC[c].n += ct[c].n; byC[c].s += ct[c].s; } }
   const ex = (m.expenses || []).reduce((a, b) => a + (+b.amt || 0), 0);
-  return { s, n, min, km, wd, byC, ex, profit: s - ex };
+  return { s, sd, n, min, km, wd, byC, ex, profit: s - ex };
 }
 function vAna() {
   const segs = `<div class="seg" style="margin-top:6px">${[['money', '収支'], ['hour', '時間帯'], ['week', '曜日'], ['exp', '経費']].map(([k, l]) => `<button class="${anaSeg === k ? 'on' : ''}" data-act="anaSeg" data-v="${k}">${l}</button>`).join('')}</div>`;
@@ -591,8 +615,8 @@ function vAna() {
     return segs + mnav + `<div class="card hero"><div class="lbl">手取り目安（売上 − 経費）</div><div class="big n">${yen(A.profit)}</div>
       <div class="grid3"><div class="st"><span>売上</span><b class="n">${yen(A.s)}</b></div><div class="st"><span>経費</span><b class="n">${yen(A.ex)}</b></div><div class="st"><span>${proj ? '月末予想' : '稼働日'}</span><b class="n">${proj ? yen(proj) : A.wd + '日'}</b></div></div></div>
     <div class="card"><div class="grid2">
-      <div class="kpi"><span>件数</span><b class="n">${A.n}件</b></div><div class="kpi"><span>平均単価</span><b class="n">${A.n ? yen(A.s / A.n) : '—'}</b></div>
-      <div class="kpi"><span>稼働時間</span><b class="n">${(A.min / 60).toFixed(1)}h</b></div><div class="kpi"><span>平均時給</span><b class="n">${A.min > 5 ? yen(A.s / (A.min / 60)) : '—'}</b></div>
+      <div class="kpi"><span>件数</span><b class="n">${A.n}件</b></div><div class="kpi"><span>平均単価</span><b class="n">${A.n ? yen(A.sd / A.n) : '—'}</b></div>
+      <div class="kpi"><span>稼働時間</span><b class="n">${(A.min / 60).toFixed(1)}h</b></div><div class="kpi"><span>平均時給</span><b class="n">${A.min > 5 ? yen(A.sd / (A.min / 60)) : '—'}</b></div>
       <div class="kpi"><span>1日平均</span><b class="n">${A.wd ? yen(A.s / A.wd) : '—'}</b></div><div class="kpi"><span>走行距離</span><b class="n">${A.km.toFixed(0)}km</b></div>
     </div></div>
     <div class="card"><h3>日別の売上</h3><div class="chartbox"><canvas id="ch1"></canvas></div></div>
@@ -607,7 +631,7 @@ function vAna() {
   if (anaSeg === 'week') {
     const ds = allDays().filter(([k, d]) => dSales(d) > 0);
     if (!ds.length) return segs + `<div class="card"><div class="empty">記録がたまると曜日ごとの傾向が見られます</div></div>`;
-    const best = ds.reduce((a, b) => dSales(b[1]) > dSales(a[1]) ? b : a); let ts = 0, tm = 0; ds.forEach(([k, d]) => { ts += dSales(d); tm += workMin(d); });
+    const best = ds.reduce((a, b) => dSales(b[1]) > dSales(a[1]) ? b : a); let ts = 0, tm = 0; ds.forEach(([k, d]) => { ts += dDeliv(d); tm += workMin(d); });
     return segs + `<div class="card"><div class="grid2"><div class="kpi"><span>最高売上日</span><b class="n">${yen(dSales(best[1]))}</b><small>${best[0].slice(5).replace('-', '/')}</small></div><div class="kpi"><span>通算時給</span><b class="n">${tm > 5 ? yen(ts / (tm / 60)) : '—'}</b><small>${ds.length}日稼働</small></div></div></div>
       <div class="card"><h3>曜日別の平均売上</h3><div class="chartbox"><canvas id="ch1"></canvas></div></div>
       <div class="card"><h3>時給の推移（直近30稼働日）</h3><div class="chartbox"><canvas id="ch2"></canvas></div></div>`;
@@ -626,7 +650,7 @@ function hourStats(days) {
     if (k < f) continue;
     if (d.work.manualMin != null && d.work.manualMin !== '') continue; // 手動修正の日は時間帯が分からないので除外
     for (const [s, e] of workIntervals(d)) { let t = s; while (t < e) { const dt = new Date(t); const nx = new Date(dt); nx.setMinutes(0, 0, 0); nx.setHours(nx.getHours() + 1); const end = Math.min(e, nx.getTime()); H[dt.getHours()].min += (end - t) / 60000; t = end; } }
-    for (const e of d.entries) { if (e.bulk) continue; const h = new Date(e.t).getHours(); H[h].s += eTotal(e); H[h].n += (+e.n || 1); }
+    for (const e of d.entries) { if (e.bulk || e.quest) continue; const h = new Date(e.t).getHours(); H[h].s += eTotal(e); H[h].n += (+e.n || 1); }
   }
   H.forEach(h => h.rate = h.min > 0 ? h.s / (h.min / 60) : 0); return H;
 }
@@ -636,9 +660,9 @@ function drawAna() {
   if (!window.Chart) return; chartDefaults();
   const opt = (fmt) => ({ maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => fmt(c.raw) } } }, scales: { x: { grid: { display: false } }, y: yTick() } });
   if (anaSeg === 'money' && $('#ch1')) {
-    const [y, mo] = mon.split('-').map(Number), dim = new Date(y, mo, 0).getDate(), g = +S.settings.goal; const L = [], D = [];
-    for (let i = 1; i <= dim; i++) { L.push(i); D.push(dSales(getDay(`${mon}-${pad(i)}`))); }
-    charts.push(new Chart($('#ch1'), { type: 'bar', data: { labels: L, datasets: [{ data: D, backgroundColor: D.map(v => g && v >= g ? '#c8ff00' : '#3a3a3f'), borderRadius: 4 }] }, options: opt(yen) }));
+    const [y, mo] = mon.split('-').map(Number), dim = new Date(y, mo, 0).getDate(); const L = [], D = [], G = [];
+    for (let i = 1; i <= dim; i++) { L.push(i); D.push(dSales(getDay(`${mon}-${pad(i)}`))); G.push(goalFor(`${mon}-${pad(i)}`)); }
+    charts.push(new Chart($('#ch1'), { type: 'bar', data: { labels: L, datasets: [{ data: D, backgroundColor: D.map((v, i) => G[i] && v >= G[i] ? '#c8ff00' : '#3a3a3f'), borderRadius: 4 }] }, options: opt(yen) }));
   }
   if (anaSeg === 'hour' && $('#ch1')) {
     const H = hourStats(60), L = H.map((_, i) => i + '時');
@@ -651,7 +675,7 @@ function drawAna() {
     const av = s.map((v, i) => n[i] ? Math.round(v / n[i]) : 0); const mx = Math.max(...av);
     charts.push(new Chart($('#ch1'), { type: 'bar', data: { labels: WD, datasets: [{ data: av, backgroundColor: av.map(v => v === mx ? '#c8ff00' : '#3a3a3f'), borderRadius: 6 }] }, options: opt(yen) }));
     const last = ds.filter(([k, d]) => workMin(d) > 5).slice(-30);
-    charts.push(new Chart($('#ch2'), { type: 'line', data: { labels: last.map(([k]) => k.slice(5).replace('-', '/')), datasets: [{ data: last.map(([k, d]) => Math.round(dSales(d) / (workMin(d) / 60))), borderColor: '#c8ff00', backgroundColor: 'rgba(200,255,0,.08)', fill: true, tension: .35, pointRadius: 2 }] }, options: opt(v => yen(v) + '/h') }));
+    charts.push(new Chart($('#ch2'), { type: 'line', data: { labels: last.map(([k]) => k.slice(5).replace('-', '/')), datasets: [{ data: last.map(([k, d]) => Math.round(dDeliv(d) / (workMin(d) / 60))), borderColor: '#c8ff00', backgroundColor: 'rgba(200,255,0,.08)', fill: true, tension: .35, pointRadius: 2 }] }, options: opt(v => yen(v) + '/h') }));
   }
 }
 
@@ -660,7 +684,9 @@ function swHTML(path, on) { return `<label class="sw"><input type="checkbox" dat
 function vSet() {
   const s = S.settings, n = s.notif, perm = 'Notification' in window ? Notification.permission : 'unsupported';
   return `
-  <div class="card"><h3>目標</h3><label class="f" style="margin-top:0">1日の売上目標（円）</label><input class="n" inputmode="numeric" data-set="goal" value="${esc(s.goal)}"></div>
+  <div class="card"><h3>目標（1日の売上）</h3><label class="f" style="margin-top:0">基本の目標（空欄の曜日はこの金額）</label><input class="n" inputmode="numeric" data-set="goal" value="${esc(s.goal)}">
+    <div class="grid4" style="margin-top:4px">${['日曜', '月曜', '火曜', '水曜', '木曜', '金曜', '土曜', '祝日'].map((w, i) => { const k = i === 7 ? 'hol' : String(i); const v = (s.goals || {})[k]; return `<div><label class="f">${w}</label><input class="n" style="padding:10px 6px;font-size:15px;text-align:center" inputmode="numeric" data-goal="${k}" value="${esc(v ?? '')}" placeholder="${esc(s.goal)}"></div>`; }).join('')}</div>
+    <p class="sub" style="margin:8px 0 0">祝日は曜日より優先されます。今日の目標：${yen(goalFor(today()))}${isHoliday(today()) ? '（祝日）' : ''}</p></div>
   <div class="card"><h3>配達会社</h3><p class="sub" style="margin-top:0">タップで表示/非表示</p>
     <div class="chips">${comps().map(c => `<span class="chip ${(s.hidden || []).includes(c.id) ? '' : 'on'}" data-act="toggleComp" data-id="${c.id}"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</span>`).join('')}</div>
     <div class="row" style="margin-top:12px"><input id="newComp" placeholder="会社を追加（例：menu）"><button class="btn sm" style="flex:none" data-act="addComp">追加</button></div></div>
@@ -691,7 +717,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.1.2</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.3.0</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
@@ -714,6 +740,7 @@ function entrySheet(edit) {
     <label class="f">会社</label><div class="chips" id="eComp">${ac.map(c => `<span class="chip ${c.id === sel ? 'on' : ''}" data-id="${c.id}"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</span>`).join('')}</div>
     <label class="f">配達報酬</label><input class="amt n" id="eFee" inputmode="numeric" placeholder="¥0" value="${e.fee || ''}">
     <div class="quick">${qs.map(v => `<button data-q="${v}">${yen(v)}</button>`).join('')}<button data-add="50">+50</button><button data-add="100">+100</button><button data-add="-50">−50</button><button data-q="">クリア</button></div>
+    <div class="setrow"><div class="grow"><b>クエスト報酬</b><span class="sub">配達とは別の報酬。件数・単価・時給・時間帯分析・地図に含めない</span></div><label class="sw"><input type="checkbox" id="eQuest" ${e.quest ? 'checked' : ''}><span></span></label></div>
     <div class="row"><div><label class="f">チップ</label><input class="n" id="eTip" inputmode="numeric" placeholder="0" value="${e.tip || ''}"></div><div><label class="f">ボーナス</label><input class="n" id="eBonus" inputmode="numeric" placeholder="0" value="${e.bonus || ''}"></div></div>
     <div class="row">${e.bulk ? `<div><label class="f">件数</label><input class="n" id="eN" inputmode="numeric" value="${e.n}"></div>` : ''}<div><label class="f">完了時刻</label><input type="time" id="eTime" value="${pad(t.getHours())}:${pad(t.getMinutes())}"></div></div>
     <div class="btns" style="margin-top:16px"><button class="btn" style="flex:2" id="eSave">${edit ? '保存' : '記録する'}</button>${edit ? '<button class="btn red" style="flex:1" id="eDel">削除</button>' : '<button class="btn g" style="flex:1" data-close>やめる</button>'}</div>`);
@@ -735,12 +762,13 @@ function entrySheet(edit) {
     }
     const d = getDay(date, true);
     const rec = edit ? d.entries.find(x => x.id === edit.id) : { id: uid(), n: 1 };
-    Object.assign(rec, { c: comp, fee, tip, bonus, t: tt, u: Date.now() });
+    Object.assign(rec, { c: comp, fee, tip, bonus, t: tt, u: Date.now(), quest: $('#eQuest').checked });
     if (edit && edit.bulk) rec.n = Math.max(1, num($('#eN').value));
-    if (!edit) { d.entries.push(rec); S.settings.lastComp = comp; if (fee) S.settings.recent = [fee, ...(S.settings.recent || []).filter(v => v !== fee)].slice(0, 4); LS.set('dt.settings', S.settings); }
-    touch(date); closeSheet(); toast(edit ? '保存しました' : `${compOf(comp).name} ${yen(fee + tip + bonus)} を記録`);
+    if (rec.quest) { rec.n = 0; delete rec.lat; delete rec.lng; } else if (!rec.n) rec.n = 1;
+    if (!edit) { d.entries.push(rec); S.settings.lastComp = comp; if (fee && !rec.quest) S.settings.recent = [fee, ...(S.settings.recent || []).filter(v => v !== fee)].slice(0, 4); LS.set('dt.settings', S.settings); }
+    touch(date); closeSheet(); toast(edit ? '保存しました' : `${rec.quest ? 'クエスト報酬 ' : compOf(comp).name + ' '}${yen(fee + tip + bonus)} を記録`);
     checkGoal(date); render();
-    if (!edit) { const p = await here; const r2 = getDay(date, true).entries.find(x => x.id === rec.id); if (p && r2) { r2.lat = +p.lat.toFixed(5); r2.lng = +p.lng.toFixed(5); r2.u = Date.now(); touch(date); } }
+    if (!edit && !rec.quest) { const p = await here; const r2 = getDay(date, true).entries.find(x => x.id === rec.id); if (p && r2) { r2.lat = +p.lat.toFixed(5); r2.lng = +p.lng.toFixed(5); r2.u = Date.now(); touch(date); } }
     Sync.status(true);
   };
   if (edit) $('#eDel').onclick = () => { const d = getDay(date, true); d.entries = d.entries.filter(x => x.id !== edit.id); d.del = [...(d.del || []), edit.id]; touch(date); closeSheet(); toast('削除しました'); render(); };
@@ -850,6 +878,7 @@ $('#view').addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.day) { const d = getDay(cur, true); setField(d, t.dataset.day, t.dataset.day === 'km' ? (t.value.trim() === '' ? '' : num(t.value)) : t.value); touch(cur); paintHero(); }
   else if (t.dataset.set) { const p = t.dataset.set; setPath(p, ['goal', 'notif.idleMin', 'notif.lead'].includes(p) ? num(t.value) : t.value.trim()); }
+  else if (t.dataset.goal != null) { S.settings.goals = S.settings.goals || {}; S.settings.goals[t.dataset.goal] = t.value.trim() === '' ? '' : num(t.value); saveSettings(); paintHero(); }
   else if (t.dataset.peak != null) { S.settings.notif.peaks[+t.dataset.peak][t.dataset.k] = t.value; saveSettings(); }
 });
 $('#view').addEventListener('change', e => {
