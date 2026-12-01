@@ -402,7 +402,7 @@ async function flushDiscordQ() { const q = LS.get('dt.discordQ', []); if (!q.len
 
 /* ---------- 報告 ---------- */
 const ALL_OPTS = { cnt: 1, time: 1, km: 1, goal: 1, comp: 1, memo: 1 };
-function compTotals(d) { const o = {}; for (const e of (d?.entries || [])) { const x = o[e.c] || (o[e.c] = { n: 0, s: 0 }); x.n += (+e.n || 0); x.s += eTotal(e); } return o; }
+function compTotals(d) { const o = {}; for (const e of (d?.entries || [])) { const x = o[e.c] || (o[e.c] = { n: 0, s: 0, q: 0 }); x.n += (+e.n || 0); x.s += eTotal(e); if (e.quest) x.q += eTotal(e); } return o; }
 function reportText(date, o) {
   const d = getDay(date) || newDay(), dt = parseD(date), s = dSales(d), n = dCount(d), m = workMin(d), km = dKm(d), g = goalFor(date), q = dQuest(d), sd = s - q;
   const L = [`【稼働報告】${dt.getMonth() + 1}/${dt.getDate()}（${WD[dt.getDay()]}）`, `💰 売上 ${yen(s)}${q ? `（うちクエスト ${yen(q)}）` : ''}`];
@@ -410,7 +410,7 @@ function reportText(date, o) {
   if (o.time) L.push(`⏱ ${hm(m)}${m > 5 ? `（時給 ${yen(sd / (m / 60))}）` : ''}`);
   if (o.km && km > 0) L.push(`🛵 ${km.toFixed(1)}km`);
   if (o.goal && g) L.push(`🎯 目標 ${yen(g)} → ${s >= g ? '達成！' : 'あと ' + yen(g - s)}`);
-  if (o.comp) { const ct = compTotals(d); const ks = Object.keys(ct); if (ks.length) { L.push('', '▼ 会社別'); comps().filter(c => ct[c.id]).forEach(c => L.push(`・${c.name}　${ct[c.id].n}件　${yen(ct[c.id].s)}`)); } }
+  if (o.comp) { const ct = compTotals(d); const ks = Object.keys(ct); if (ks.length) { L.push('', '▼ 会社別'); comps().filter(c => ct[c.id]).forEach(c => L.push(`・${c.name}　${ct[c.id].n}件　${yen(ct[c.id].s)}${ct[c.id].q ? `（うちクエスト ${yen(ct[c.id].q)}）` : ''}`)); } }
   if (o.memo && d.memo) L.push('', '📝 ' + d.memo);
   return L.join('\n');
 }
@@ -514,7 +514,7 @@ function vHome() {
   <div class="card hero" id="hero">${heroHTML()}</div>
   <div class="card"><h3>稼働 <button class="btn g sm" data-act="editTime">時間を修正</button></h3><div id="timerbox">${timerHTML()}</div></div>
   <div class="card"><h3>会社別 <button class="btn g sm" data-act="bulk">まとめて入力</button></h3>
-    ${Object.keys(ct).length ? comps().filter(c => ct[c.id]).map(c => `<div class="li"><span class="dot" style="background:${c.color}"></span><div class="grow"><b>${esc(c.name)}</b></div><span class="n sub">${ct[c.id].n}件</span><b class="n" style="min-width:84px;text-align:right">${yen(ct[c.id].s)}</b></div>`).join('') : '<div class="empty">下の「配達完了」で1件ずつ記録できます</div>'}
+    ${Object.keys(ct).length ? comps().filter(c => ct[c.id]).map(c => `<div class="li"><span class="dot" style="background:${c.color}"></span><div class="grow"><b>${esc(c.name)}</b>${ct[c.id].q ? `<div class="t">うちクエスト <span style="color:var(--amber)">${yen(ct[c.id].q)}</span></div>` : ''}</div><span class="n sub">${ct[c.id].n}件</span><b class="n" style="min-width:84px;text-align:right">${yen(ct[c.id].s)}</b></div>`).join('') : '<div class="empty">下の「配達完了」で1件ずつ記録できます</div>'}
   </div>
   <div class="card"><h3>配達履歴 <span class="n" style="text-transform:none;letter-spacing:0">${ents.length}件の記録</span></h3>
     ${ents.length ? ents.map(e => { const c = compOf(e.c); return `<div class="li" data-act="editEntry" data-id="${e.id}"><span class="n t" style="width:42px">${e.bulk ? 'まとめ' : hhmm(e.t)}</span><span class="dot" style="background:${c.color}"></span><div class="grow"><div>${e.quest ? '<b style="color:var(--amber)">クエスト</b> ' : ''}${esc(c.name)}${e.n > 1 ? ` ×${e.n}` : ''}${e.lat ? ' <span class="muted">📍</span>' : ''}</div>${e.tip || e.bonus ? `<div class="t">${e.tip ? 'チップ ' + yen(e.tip) : ''} ${e.bonus ? 'ボーナス ' + yen(e.bonus) : ''}</div>` : ''}</div><b class="n">${yen(eTotal(e))}</b></div>`; }).join('') : '<div class="empty">まだ記録がありません</div>'}
@@ -601,7 +601,7 @@ async function drawMap() {
 /* ----- 分析 ----- */
 function monthAgg(k) {
   const m = S.months[k] || { days: {}, expenses: [] }; let s = 0, sd = 0, n = 0, min = 0, km = 0, wd = 0; const byC = {};
-  for (const dk in m.days) { const d = m.days[dk]; const ds = dSales(d); s += ds; sd += dDeliv(d); n += dCount(d); min += workMin(d); km += dKm(d); if (ds > 0) wd++; const ct = compTotals(d); for (const c in ct) { byC[c] = byC[c] || { n: 0, s: 0 }; byC[c].n += ct[c].n; byC[c].s += ct[c].s; } }
+  for (const dk in m.days) { const d = m.days[dk]; const ds = dSales(d); s += ds; sd += dDeliv(d); n += dCount(d); min += workMin(d); km += dKm(d); if (ds > 0) wd++; const ct = compTotals(d); for (const c in ct) { byC[c] = byC[c] || { n: 0, s: 0, q: 0 }; byC[c].n += ct[c].n; byC[c].s += ct[c].s; byC[c].q += ct[c].q || 0; } }
   const ex = (m.expenses || []).reduce((a, b) => a + (+b.amt || 0), 0);
   return { s, sd, n, min, km, wd, byC, ex, profit: s - ex };
 }
@@ -620,7 +620,7 @@ function vAna() {
       <div class="kpi"><span>1日平均</span><b class="n">${A.wd ? yen(A.s / A.wd) : '—'}</b></div><div class="kpi"><span>走行距離</span><b class="n">${A.km.toFixed(0)}km</b></div>
     </div></div>
     <div class="card"><h3>日別の売上</h3><div class="chartbox"><canvas id="ch1"></canvas></div></div>
-    <div class="card"><h3>会社別</h3>${comps().filter(c => A.byC[c.id]).map(c => `<div class="li"><span class="dot" style="background:${c.color}"></span><div class="grow"><b>${esc(c.name)}</b><div class="t">${A.byC[c.id].n}件・平均 ${yen(A.byC[c.id].s / Math.max(1, A.byC[c.id].n))}</div></div><div style="text-align:right"><b class="n">${yen(A.byC[c.id].s)}</b><div class="t n">${A.s ? Math.round(A.byC[c.id].s / A.s * 100) : 0}%</div></div></div>`).join('') || '<div class="empty">まだ記録がありません</div>'}</div>`;
+    <div class="card"><h3>会社別</h3>${comps().filter(c => A.byC[c.id]).map(c => `<div class="li"><span class="dot" style="background:${c.color}"></span><div class="grow"><b>${esc(c.name)}</b><div class="t">${A.byC[c.id].n}件・平均 ${yen((A.byC[c.id].s - A.byC[c.id].q) / Math.max(1, A.byC[c.id].n))}${A.byC[c.id].q ? `・クエスト <span style="color:var(--amber)">${yen(A.byC[c.id].q)}</span>` : ''}</div></div><div style="text-align:right"><b class="n">${yen(A.byC[c.id].s)}</b><div class="t n">${A.s ? Math.round(A.byC[c.id].s / A.s * 100) : 0}%</div></div></div>`).join('') || '<div class="empty">まだ記録がありません</div>'}</div>`;
   }
   if (anaSeg === 'hour') {
     const H = hourStats(60); const ranked = H.map((h, i) => ({ i, ...h })).filter(h => h.min > 30).sort((a, b) => b.rate - a.rate);
@@ -717,7 +717,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.3.0</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.3.1</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
