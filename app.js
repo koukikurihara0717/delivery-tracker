@@ -689,6 +689,11 @@ let aiMsgs = LS.get('dt.ai', []), aiBusy = false;
 .ai-u{align-self:flex-end;background:var(--acc);color:#000;border-bottom-right-radius:5px;font-weight:600}
 .ai-a{align-self:flex-start;background:var(--s2);border:1px solid var(--line);border-bottom-left-radius:5px}
 .ai-a b{color:var(--acc)}
+.ai-a{max-width:96%}.ai-sp{height:9px}.ai-h{font-weight:800;margin-top:4px}
+.ai-li{display:flex;gap:6px}.ai-li>span:first-child{color:var(--sub);flex:none}
+.ai-tw{overflow-x:auto;margin:6px 0;-webkit-overflow-scrolling:touch}.ai-t{border-collapse:collapse;font-size:13px;line-height:1.45}
+.ai-t th,.ai-t td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}.ai-t th{background:var(--s1);color:var(--sub);font-weight:700;white-space:nowrap}
+.ai-wait{font-size:12px;color:var(--sub);margin-left:8px;font-style:normal}.ai-t td.nw{white-space:nowrap}.ai-t td{word-break:keep-all}
 .ai-dots span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--sub);animation:pl 1s infinite}
 .ai-dots span:nth-child(2){animation-delay:.2s}.ai-dots span:nth-child(3){animation-delay:.4s}
 .ai-in{display:flex;gap:8px;align-items:flex-end}.ai-in textarea{min-height:46px;max-height:140px;flex:1}`;
@@ -713,12 +718,27 @@ async function aiLoadImage(file) { // スクショを読みやすいサイズに
     return { tiles, thumb: draw(320, 0.7) };
   } finally { URL.revokeObjectURL(url); }
 }
-function aiFmt(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>'); }
+function aiFmt(t) { // 太字・表・箇条書き・見出しを表示
+  const L = String(t || '').split('\n'), out = []; const inl = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  const isRow = s => /^\s*\|.*\|\s*$/.test(s), cells = s => s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  for (let i = 0; i < L.length;) {
+    const l = L[i];
+    if (isRow(l) && i + 1 < L.length && /^\s*\|[\s:|-]+\|\s*$/.test(L[i + 1])) {
+      const h = cells(l), rows = []; i += 2; while (i < L.length && isRow(L[i])) rows.push(cells(L[i++]));
+      out.push(`<div class="ai-tw"><table class="ai-t"><thead><tr>${h.map(c => `<th>${inl(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td${c.replace(/\*/g, '').length <= 12 ? ' class="nw"' : ''}>${inl(c).replace(/([+＋＝=→、])/g, '$1<wbr>')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`); continue;
+    }
+    if (/^\s*#{1,4}\s+/.test(l)) { out.push(`<div class="ai-h">${inl(l.replace(/^\s*#+\s+/, ''))}</div>`); i++; continue; }
+    const m = l.match(/^(\s*)(?:[-・*]|\d+[.)．])\s+(.*)$/);
+    if (m) { const num = l.trim().match(/^\d+/); out.push(`<div class="ai-li" style="margin-left:${m[1].length ? 18 : 4}px"><span>${num ? num[0] + '.' : '•'}</span><span>${inl(m[2])}</span></div>`); i++; continue; }
+    out.push(l.trim() ? `<div>${inl(l)}</div>` : '<div class="ai-sp"></div>'); i++;
+  }
+  return out.join('');
+}
 function vAI() {
   const log = aiMsgs.length ? aiMsgs.map(m => `<div class="ai-b ${m.r === 'u' ? 'ai-u' : 'ai-a'}">${(m.imgs || (m.img ? [m.img] : [])).length ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(3, (m.imgs || [m.img]).length)},1fr);gap:4px;margin-bottom:${m.t ? 6 : 0}px">${(m.imgs || [m.img]).map(src => `<img src="${src}" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px;display:block">`).join('')}</div>` : ''}${aiFmt(m.t)}</div>`).join('')
     : `<div class="ai-b ai-a">おつかれさま！配達の相棒コーチです。今日・過去の実績とこれまでの会話を覚えた上で答えるよ。クエストのスクショも📷から送ってね。</div>`;
   return `<div class="card" style="padding:14px"><h3>AIコーチ <span style="text-transform:none;letter-spacing:0">${aiMsgs.length ? '<button class="btn g sm" data-act="aiReset">リセット</button>' : ''}</span></h3>
-    <div class="ai-log" id="aiLog">${log}${aiBusy ? '<div class="ai-b ai-a ai-dots"><span></span><span></span><span></span></div>' : ''}</div></div>
+    <div class="ai-log" id="aiLog">${log}${aiBusy ? '<div class="ai-b ai-a ai-dots"><span></span><span></span><span></span><em class="ai-wait">考え中…（20秒ほど）</em></div>' : ''}</div></div>
   <div class="card" style="padding:12px">
     ${aiImgs.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 10px">${aiImgs.map((im, i) => `<div style="position:relative"><img src="${im.thumb}" style="height:90px;border-radius:10px;border:1px solid var(--line);display:block"><button class="x" data-act="aiClearImg" data-i="${i}" style="position:absolute;top:-10px;right:-10px;background:#000;border:1px solid var(--line);border-radius:50%;width:26px;height:26px;padding:0;color:#fff;font-size:16px">×</button></div>`).join('')}<span class="sub" style="align-self:flex-end">${aiImgs.length}/${AI_MAX_IMG}枚</span></div>` : ''}
     <div class="ai-in"><button class="btn g" data-act="aiPick" style="padding:12px 13px;font-size:18px" aria-label="スクショを添付">📷</button><input type="file" id="aiFile" accept="image/*" multiple style="display:none"><textarea id="aiText" placeholder="なんでも話しかけてね"></textarea><button class="btn" data-act="aiSend" ${aiBusy ? 'disabled' : ''}>送信</button></div>
@@ -746,7 +766,7 @@ function aiContext() {
   // 今週（月曜はじまり）
   const mon0 = new Date(now); mon0.setDate(now.getDate() - ((now.getDay() + 6) % 7));
   const wk = []; let ws = 0, wg = 0;
-  for (let i = 0; i < 7; i++) { const x = new Date(mon0); x.setDate(mon0.getDate() + i); const k = ymd(x); if (k > t) break; const dd = getDay(k); const sv = dSales(dd); ws += sv; wg += goalFor(k); wk.push(`${k.slice(5)}(${WD[x.getDay()]}) ¥${sv} ${dCount(dd)}件 ${hm(workMin(dd))}${sv === 0 ? ' 休み' : ''}`); }
+  for (let i = 0; i < 7; i++) { const x = new Date(mon0); x.setDate(mon0.getDate() + i); const k = ymd(x); if (k > t) break; const dd = getDay(k); const sv = dSales(dd); ws += sv; wg += goalFor(k); wk.push(`${k.slice(5)}(${WD[x.getDay()]}) ¥${sv} ${dCount(dd)}件 ${hm(workMin(dd))}${sv === 0 ? (k === t ? '（今日・まだ売上なし）' : ' 休み') : ''}`); }
   L.push(`今週（月曜〜今日）：合計¥${ws}／目標合計¥${wg}`); L.push(...wk.map(x => '・' + x));
   // 今月
   const mk = t.slice(0, 7), [yy, mm] = mk.split('-').map(Number), dim = new Date(yy, mm, 0).getDate(), A = monthAgg(mk);
@@ -755,6 +775,10 @@ function aiContext() {
   // 時間帯・曜日の傾向
   const H = hourStats(60).map((h, i) => ({ i, ...h })).filter(h => h.min > 60).sort((a, b) => b.rate - a.rate).slice(0, 6);
   if (H.length) L.push('時給の高い時間帯（直近60日・配達のみ）：' + H.map(h => `${h.i}時台 ¥${Math.round(h.rate)}/h`).join('、'));
+  const HS = hourStats(60); let pn = 0, pm = 0, ps = 0; HS.forEach(h => { pn += h.n; pm += h.min; ps += h.s; });
+  if (pm > 60) L.push(`配達ペース（直近60日・配達のみ）：平均${(pn / (pm / 60)).toFixed(1)}件/時・1件あたり平均¥${Math.round(ps / Math.max(1, pn))}`);
+  const HB = HS.map((h, i) => ({ i, ...h })).filter(h => h.min >= 60).map(h => `${h.i}時台 ${(h.n / (h.min / 60)).toFixed(1)}件/時`);
+  if (HB.length) L.push('時間帯別の件数ペース：' + HB.join('、'));
   const wdS = Array(7).fill(0), wdN = Array(7).fill(0); allDays().forEach(([k, dd]) => { const v = dSales(dd); if (v > 0) { const w = parseD(k).getDay(); wdS[w] += v; wdN[w]++; } });
   L.push('曜日別の平均売上：' + WD.map((w, i) => `${w}${wdN[i] ? '¥' + Math.round(wdS[i] / wdN[i]) : '－'}`).join(' '));
   L.push('曜日別の目標：' + WD.map((w, i) => { const gg = (S.settings.goals || {})[i]; return `${w}¥${gg === '' || gg == null ? S.settings.goal : gg}`; }).join(' ') + `／祝日¥${(S.settings.goals || {}).hol || S.settings.goal}`);
@@ -768,6 +792,7 @@ function aiContext() {
   // 月別の推移
   const months = Object.keys(S.months).sort().slice(-6);
   if (months.length) L.push('月別の推移：' + months.map(k => { const a = monthAgg(k); return `${k} ¥${a.s}（${a.wd}日・${a.n}件・時給${a.min > 5 ? '¥' + Math.round(a.sd / (a.min / 60)) : '－'}）`; }).join('／'));
+  if ((S.settings.aiMemo || '').trim()) L.push('こうきのメモ（前提・ルール。必ず従う）：' + S.settings.aiMemo.trim());
   return L.join('\n');
 }
 async function aiSend(text) {
@@ -793,6 +818,7 @@ function vSet() {
   <div class="card"><h3>目標（1日の売上）</h3><label class="f" style="margin-top:0">基本の目標（空欄の曜日はこの金額）</label><input class="n" inputmode="numeric" data-set="goal" value="${esc(s.goal)}">
     <div class="grid4" style="margin-top:4px">${['日曜', '月曜', '火曜', '水曜', '木曜', '金曜', '土曜', '祝日'].map((w, i) => { const k = i === 7 ? 'hol' : String(i); const v = (s.goals || {})[k]; return `<div><label class="f">${w}</label><input class="n" style="padding:10px 6px;font-size:15px;text-align:center" inputmode="numeric" data-goal="${k}" value="${esc(v ?? '')}" placeholder="${esc(s.goal)}"></div>`; }).join('')}</div>
     <p class="sub" style="margin:8px 0 0">祝日は曜日より優先されます。今日の目標：${yen(goalFor(today()))}${isHoliday(today()) ? '（祝日）' : ''}</p></div>
+  <div class="card"><h3>AIコーチへのメモ</h3><p class="sub" style="margin-top:0">AIがいつも前提にするルールや事情（例：目標額はクエストを除く・クエストは全額貯金）</p><textarea data-set="aiMemo" rows="3" placeholder="例：目標額はクエスト報酬を除いて考える">${esc(s.aiMemo || '')}</textarea></div>
   <div class="card"><h3>配達会社</h3><p class="sub" style="margin-top:0">タップで表示/非表示</p>
     <div class="chips">${comps().map(c => `<span class="chip ${(s.hidden || []).includes(c.id) ? '' : 'on'}" data-act="toggleComp" data-id="${c.id}"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</span>`).join('')}</div>
     <div class="row" style="margin-top:12px"><input id="newComp" placeholder="会社を追加（例：menu）"><button class="btn sm" style="flex:none" data-act="addComp">追加</button></div></div>
@@ -823,7 +849,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.6.1</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.7.0</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
