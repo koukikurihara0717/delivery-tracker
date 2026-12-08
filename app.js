@@ -701,8 +701,16 @@ async function aiLoadImage(file) { // スクショを読みやすいサイズに
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
     const draw = (max, q) => { const s = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', q); };
-    const full = draw(1568, 0.82);
-    return { data: full.split(',')[1], type: 'image/jpeg', thumb: draw(320, 0.7) };
+    // 縮小せずに読めるよう、縦長スクショは上から順に分割して高画質のまま送る（1枚あたり約115万画素以内）
+    const W = Math.min(img.width, 1100), sc = W / img.width, H = Math.round(img.height * sc);
+    const TH = Math.floor(1150000 / W), OV = 80, tiles = [];
+    for (let y = 0; y < H; y += TH - OV) {
+      const h = Math.min(TH, H - y); const c = document.createElement('canvas'); c.width = W; c.height = h;
+      c.getContext('2d').drawImage(img, 0, y / sc, img.width, h / sc, 0, 0, W, h);
+      tiles.push({ data: c.toDataURL('image/jpeg', 0.92).split(',')[1], type: 'image/jpeg' });
+      if (y + h >= H) break;
+    }
+    return { tiles, thumb: draw(320, 0.7) };
   } finally { URL.revokeObjectURL(url); }
 }
 function aiFmt(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>'); }
@@ -771,7 +779,7 @@ async function aiSend(text) {
   try {
     const last = aiMsgs[aiMsgs.length - 1];
     const hist = aiMsgs.slice(-20).map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: (m.t || '（スクショを送信）') + (m.r === 'u' && m.hasImg && m !== last ? '\n[この時スクショを送信]' : '') }));
-    const r = await Sync.api({}, { action: 'ai', messages: hist, context: aiContext(), images: imgs.map(x => ({ data: x.data, type: x.type })) });
+    const r = await Sync.api({}, { action: 'ai', messages: hist, context: aiContext(), images: imgs.flatMap(x => x.tiles || [{ data: x.data, type: x.type }]), tiled: true });
     aiMsgs.push({ r: 'a', t: r.text || '（返事が空でした）', at: Date.now() });
   } catch (e) { aiMsgs.push({ r: 'a', t: '⚠ つながりませんでした：' + (e.message || e), at: Date.now() }); }
   aiBusy = false; aiMsgs = aiMsgs.slice(-40); LS.set('dt.ai', aiMsgs); if (tab === 'ai') render();
@@ -815,7 +823,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.6.0</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.6.1</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
