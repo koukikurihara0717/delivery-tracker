@@ -694,7 +694,8 @@ let aiMsgs = LS.get('dt.ai', []), aiBusy = false;
 .ai-in{display:flex;gap:8px;align-items:flex-end}.ai-in textarea{min-height:46px;max-height:140px;flex:1}`;
   document.head.appendChild(st);
 })();
-let aiImg = null; // 送信前のスクショ {data, type, thumb}
+let aiImgs = []; // 送信前のスクショ（複数）{data, type, thumb}
+const AI_MAX_IMG = 5;
 async function aiLoadImage(file) { // スクショを読みやすいサイズに縮小
   const url = URL.createObjectURL(file);
   try {
@@ -706,19 +707,24 @@ async function aiLoadImage(file) { // スクショを読みやすいサイズに
 }
 function aiFmt(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>'); }
 function vAI() {
-  const log = aiMsgs.length ? aiMsgs.map(m => `<div class="ai-b ${m.r === 'u' ? 'ai-u' : 'ai-a'}">${m.img ? `<img src="${m.img}" style="display:block;max-width:100%;max-height:220px;border-radius:10px;margin-bottom:${m.t ? 6 : 0}px">` : ''}${aiFmt(m.t)}</div>`).join('')
+  const log = aiMsgs.length ? aiMsgs.map(m => `<div class="ai-b ${m.r === 'u' ? 'ai-u' : 'ai-a'}">${(m.imgs || (m.img ? [m.img] : [])).length ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(3, (m.imgs || [m.img]).length)},1fr);gap:4px;margin-bottom:${m.t ? 6 : 0}px">${(m.imgs || [m.img]).map(src => `<img src="${src}" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px;display:block">`).join('')}</div>` : ''}${aiFmt(m.t)}</div>`).join('')
     : `<div class="ai-b ai-a">おつかれさま！配達の相棒コーチです。今日・過去の実績とこれまでの会話を覚えた上で答えるよ。クエストのスクショも📷から送ってね。</div>`;
   return `<div class="card" style="padding:14px"><h3>AIコーチ <span style="text-transform:none;letter-spacing:0">${aiMsgs.length ? '<button class="btn g sm" data-act="aiReset">リセット</button>' : ''}</span></h3>
     <div class="ai-log" id="aiLog">${log}${aiBusy ? '<div class="ai-b ai-a ai-dots"><span></span><span></span><span></span></div>' : ''}</div></div>
   <div class="card" style="padding:12px">
-    ${aiImg ? `<div style="position:relative;display:inline-block;margin-bottom:10px"><img src="${aiImg.thumb}" style="max-height:120px;border-radius:12px;border:1px solid var(--line);display:block"><button class="x" data-act="aiClearImg" style="position:absolute;top:-10px;right:-12px;background:#000;border:1px solid var(--line);border-radius:50%;width:28px;height:28px;padding:0;color:#fff">×</button></div>` : ''}
-    <div class="ai-in"><button class="btn g" data-act="aiPick" style="padding:12px 13px;font-size:18px" aria-label="スクショを添付">📷</button><input type="file" id="aiFile" accept="image/*" style="display:none"><textarea id="aiText" placeholder="なんでも話しかけてね"></textarea><button class="btn" data-act="aiSend" ${aiBusy ? 'disabled' : ''}>送信</button></div>
+    ${aiImgs.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 10px">${aiImgs.map((im, i) => `<div style="position:relative"><img src="${im.thumb}" style="height:90px;border-radius:10px;border:1px solid var(--line);display:block"><button class="x" data-act="aiClearImg" data-i="${i}" style="position:absolute;top:-10px;right:-10px;background:#000;border:1px solid var(--line);border-radius:50%;width:26px;height:26px;padding:0;color:#fff;font-size:16px">×</button></div>`).join('')}<span class="sub" style="align-self:flex-end">${aiImgs.length}/${AI_MAX_IMG}枚</span></div>` : ''}
+    <div class="ai-in"><button class="btn g" data-act="aiPick" style="padding:12px 13px;font-size:18px" aria-label="スクショを添付">📷</button><input type="file" id="aiFile" accept="image/*" multiple style="display:none"><textarea id="aiText" placeholder="なんでも話しかけてね"></textarea><button class="btn" data-act="aiSend" ${aiBusy ? 'disabled' : ''}>送信</button></div>
     <p class="sub" style="margin:8px 0 0">${Sync.on() ? '今日〜過去の実績と会話のログをClaudeに渡して答えます' : '⚠ 設定でスプレッドシート連携をすると使えます'}</p>
   </div>`;
 }
 function aiAfterRender() {
   const l = $('#aiLog'); if (l) l.lastElementChild && l.lastElementChild.scrollIntoView({ block: 'end' });
-  const f = $('#aiFile'); if (f) f.onchange = async () => { const file = f.files && f.files[0]; if (!file) return; const keep = $('#aiText').value; try { aiImg = await aiLoadImage(file); } catch (e) { toast('画像を読み込めませんでした'); } render(); const ta = $('#aiText'); if (ta) { ta.value = keep; ta.focus(); } };
+  const f = $('#aiFile'); if (f) f.onchange = async () => {
+    const files = [...(f.files || [])]; if (!files.length) return; const keep = $('#aiText').value;
+    const room = AI_MAX_IMG - aiImgs.length; if (files.length > room) toast(`スクショは1回${AI_MAX_IMG}枚までです`);
+    for (const file of files.slice(0, Math.max(0, room))) { try { aiImgs.push(await aiLoadImage(file)); } catch (e) { toast('読み込めない画像がありました'); } }
+    render(); const ta = $('#aiText'); if (ta) { ta.value = keep; ta.focus(); }
+  };
 }
 function aiContext() {
   const t = today(), d = getDay(t) || newDay(), now = new Date(), L = [];
@@ -757,15 +763,15 @@ function aiContext() {
   return L.join('\n');
 }
 async function aiSend(text) {
-  text = (text || '').trim(); const img = aiImg; if ((!text && !img) || aiBusy) return;
+  text = (text || '').trim(); const imgs = aiImgs.slice(); if ((!text && !imgs.length) || aiBusy) return;
   if (!Sync.on()) return toast('設定でスプレッドシート連携をしてください');
-  aiMsgs.push({ r: 'u', t: text, img: img ? img.thumb : null, hasImg: !!img, at: Date.now() }); aiImg = null;
-  aiMsgs = aiMsgs.slice(-40); aiMsgs.forEach((m, i) => { if (i < aiMsgs.length - 10) delete m.img; }); LS.set('dt.ai', aiMsgs);
+  aiMsgs.push({ r: 'u', t: text, imgs: imgs.map(x => x.thumb), hasImg: imgs.length > 0, at: Date.now() }); aiImgs = [];
+  aiMsgs = aiMsgs.slice(-40); aiMsgs.forEach((m, i) => { if (i < aiMsgs.length - 10) { delete m.img; delete m.imgs; } }); LS.set('dt.ai', aiMsgs);
   aiBusy = true; if (tab === 'ai') render();
   try {
     const last = aiMsgs[aiMsgs.length - 1];
     const hist = aiMsgs.slice(-20).map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: (m.t || '（スクショを送信）') + (m.r === 'u' && m.hasImg && m !== last ? '\n[この時スクショを送信]' : '') }));
-    const r = await Sync.api({}, { action: 'ai', messages: hist, context: aiContext(), image: img ? { data: img.data, type: img.type } : null });
+    const r = await Sync.api({}, { action: 'ai', messages: hist, context: aiContext(), images: imgs.map(x => ({ data: x.data, type: x.type })) });
     aiMsgs.push({ r: 'a', t: r.text || '（返事が空でした）', at: Date.now() });
   } catch (e) { aiMsgs.push({ r: 'a', t: '⚠ つながりませんでした：' + (e.message || e), at: Date.now() }); }
   aiBusy = false; aiMsgs = aiMsgs.slice(-40); LS.set('dt.ai', aiMsgs); if (tab === 'ai') render();
@@ -809,7 +815,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.5.0</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.6.0</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
@@ -1035,9 +1041,9 @@ async function act(k, el) {
     case 'csvOut': return csvOutSheet();
     case 'csvIn': return csvInSheet();
     case 'aiPick': { const f = $('#aiFile'); if (f) { f.value = ''; f.click(); } return; }
-    case 'aiClearImg': { const keep = $('#aiText').value; aiImg = null; render(); $('#aiText').value = keep; return; }
+    case 'aiClearImg': { const keep = $('#aiText').value; aiImgs.splice(+el.dataset.i, 1); render(); $('#aiText').value = keep; return; }
     case 'aiSend': { const ta = $('#aiText'); const v = ta.value; ta.value = ''; return aiSend(v); }
-    case 'aiReset': aiMsgs = []; aiImg = null; LS.set('dt.ai', aiMsgs); return render();
+    case 'aiReset': aiMsgs = []; aiImgs = []; LS.set('dt.ai', aiMsgs); return render();
   }
 }
 
