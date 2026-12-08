@@ -442,6 +442,7 @@ const TABS = [
   ['cal', 'カレンダー', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
   ['map', '地図', '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>'],
   ['ana', '分析', '<path d="M4 20V11M10 20V4M16 20v-6M22 20H2"/>'],
+  ['ai', 'AI', '<path d="M12 3l1.8 4.6L18 9.4l-4.2 1.8L12 16l-1.8-4.8L6 9.4l4.2-1.8z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>'],
   ['set', '設定', '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>']
 ];
 function renderTabs() { $('#tabs').innerHTML = TABS.map(([k, l, p]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>${l}</button>`).join(''); }
@@ -451,9 +452,9 @@ function render() {
   charts.forEach(c => c.destroy()); charts = [];
   if (map) { map.remove(); map = null; }
   renderTabs(); Sync.pill();
-  $('#view').innerHTML = ({ home: vHome, cal: vCal, map: vMap, ana: vAna, set: vSet })[tab]();
+  $('#view').innerHTML = ({ home: vHome, cal: vCal, map: vMap, ana: vAna, ai: vAI, set: vSet })[tab]();
   $('#fab').classList.toggle('hidden', tab !== 'home'); document.body.classList.toggle('hasfab', tab === 'home');
-  if (tab === 'map') drawMap(); if (tab === 'ana') drawAna(); if (tab === 'home') paintGps();
+  if (tab === 'map') drawMap(); if (tab === 'ana') drawAna(); if (tab === 'home') paintGps(); if (tab === 'ai') aiAfterRender();
 }
 function refresh(fromSync) { // 入力中は描き直さない
   const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { paintHero(); return; }
@@ -679,6 +680,78 @@ function drawAna() {
   }
 }
 
+/* ----- AIコーチ（Claude） ----- */
+let aiMsgs = LS.get('dt.ai', []), aiBusy = false;
+(() => { // AIタブ用の見た目
+  const st = document.createElement('style');
+  st.textContent = `.ai-log{display:flex;flex-direction:column;gap:10px;min-height:42vh}
+.ai-b{max-width:86%;padding:10px 13px;border-radius:16px;font-size:14.5px;line-height:1.65;white-space:normal;word-break:break-word}
+.ai-u{align-self:flex-end;background:var(--acc);color:#000;border-bottom-right-radius:5px;font-weight:600}
+.ai-a{align-self:flex-start;background:var(--s2);border:1px solid var(--line);border-bottom-left-radius:5px}
+.ai-a b{color:var(--acc)}
+.ai-dots span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--sub);animation:pl 1s infinite}
+.ai-dots span:nth-child(2){animation-delay:.2s}.ai-dots span:nth-child(3){animation-delay:.4s}
+.ai-in{display:flex;gap:8px;align-items:flex-end}.ai-in textarea{min-height:46px;max-height:140px;flex:1}`;
+  document.head.appendChild(st);
+})();
+const AI_CHIPS = [
+  ['今日あといくら？', '今日の目標まで、あといくら・何件・何時間必要？おすすめの時間帯も教えて。'],
+  ['クエストで予定', '今日のクエスト：'],
+  ['励まして！', 'ちょっと疲れてきた。あと少し頑張れるように励まして。'],
+  ['今週の振り返り', '今週ここまでの振り返りをして。良かった点と、残りの日でどうすればいいか。']
+];
+function aiFmt(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>'); }
+function vAI() {
+  const log = aiMsgs.length ? aiMsgs.map(m => `<div class="ai-b ${m.r === 'u' ? 'ai-u' : 'ai-a'}">${aiFmt(m.t)}</div>`).join('')
+    : `<div class="ai-b ai-a">おつかれさま！配達の相棒コーチです。今日の実績を見ながら、目標までの計算・クエストの予定立て・励ましまで何でも相談してね。</div>`;
+  return `<div class="card" style="padding:14px"><h3>AIコーチ <span style="text-transform:none;letter-spacing:0">${aiMsgs.length ? '<button class="btn g sm" data-act="aiReset">リセット</button>' : ''}</span></h3>
+    <div class="ai-log" id="aiLog">${log}${aiBusy ? '<div class="ai-b ai-a ai-dots"><span></span><span></span><span></span></div>' : ''}</div></div>
+  <div class="card" style="padding:12px">
+    <div class="chips" style="margin-bottom:10px">${AI_CHIPS.map((c, i) => `<span class="chip" data-act="aiChip" data-i="${i}">${c[0]}</span>`).join('')}</div>
+    <div class="ai-in"><textarea id="aiText" placeholder="メッセージを入力"></textarea><button class="btn" data-act="aiSend" ${aiBusy ? 'disabled' : ''}>送信</button></div>
+    <p class="sub" style="margin:8px 0 0">${Sync.on() ? '今日・今週・今月の実績を自動でClaudeに渡して答えます' : '⚠ 設定でスプレッドシート連携をすると使えます'}</p>
+  </div>`;
+}
+function aiAfterRender() { const l = $('#aiLog'); if (l) l.lastElementChild && l.lastElementChild.scrollIntoView({ block: 'end' }); }
+function aiContext() {
+  const t = today(), d = getDay(t) || newDay(), now = new Date(), L = [];
+  const st = { idle: '未稼働', on: '稼働中', break: '休憩中', ended: '今日の稼働は終了' }[S.active && S.active.date === t ? activeState() : wState(d)];
+  L.push(`現在：${t}（${WD[now.getDay()]}${isHoliday(t) ? '・祝日' : ''}）${hhmm(Date.now())}／状態：${st}`);
+  const g = goalFor(t), s = dSales(d), q = dQuest(d), m = workMin(d), n = dCount(d);
+  L.push(`今日：目標¥${g}／売上¥${s}（配達¥${s - q}・クエスト¥${q}）／${n}件／稼働${hm(m)}／配達時給${m > 5 ? '¥' + Math.round((s - q) / (m / 60)) : '－'}／目標まで残り¥${Math.max(0, g - s)}`);
+  const ct = compTotals(d); const cs = comps().filter(c => ct[c.id]).map(c => `${c.name} ${ct[c.id].n}件 ¥${ct[c.id].s}${ct[c.id].q ? `（うちクエスト¥${ct[c.id].q}）` : ''}`);
+  if (cs.length) L.push('今日の会社別：' + cs.join('、'));
+  if (d.memo) L.push('今日のメモ：' + d.memo);
+  // 今週（月曜はじまり）
+  const mon0 = new Date(now); mon0.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  const wk = []; let ws = 0, wg = 0;
+  for (let i = 0; i < 7; i++) { const x = new Date(mon0); x.setDate(mon0.getDate() + i); const k = ymd(x); if (k > t) break; const dd = getDay(k); const sv = dSales(dd); ws += sv; wg += goalFor(k); wk.push(`${k.slice(5)}(${WD[x.getDay()]}) ¥${sv} ${dCount(dd)}件 ${hm(workMin(dd))}${sv === 0 ? ' 休み' : ''}`); }
+  L.push(`今週（月曜〜今日）：合計¥${ws}／目標合計¥${wg}`); L.push(...wk.map(x => '・' + x));
+  // 今月
+  const mk = t.slice(0, 7), [yy, mm] = mk.split('-').map(Number), dim = new Date(yy, mm, 0).getDate(), A = monthAgg(mk);
+  const el = now.getDate(), proj = A.wd ? Math.round(A.s / el * dim) : 0;
+  L.push(`今月：売上¥${A.s}（${A.wd}日稼働・${A.n}件・稼働日平均¥${A.wd ? Math.round(A.s / A.wd) : 0}・配達時給${A.min > 5 ? '¥' + Math.round(A.sd / (A.min / 60)) : '－'}）／今月は残り${dim - el}日／今のペースの月末着地予想¥${proj}`);
+  // 時間帯・曜日の傾向
+  const H = hourStats(60).map((h, i) => ({ i, ...h })).filter(h => h.min > 60).sort((a, b) => b.rate - a.rate).slice(0, 6);
+  if (H.length) L.push('時給の高い時間帯（直近60日・配達のみ）：' + H.map(h => `${h.i}時台 ¥${Math.round(h.rate)}/h`).join('、'));
+  const wdS = Array(7).fill(0), wdN = Array(7).fill(0); allDays().forEach(([k, dd]) => { const v = dSales(dd); if (v > 0) { const w = parseD(k).getDay(); wdS[w] += v; wdN[w]++; } });
+  L.push('曜日別の平均売上：' + WD.map((w, i) => `${w}${wdN[i] ? '¥' + Math.round(wdS[i] / wdN[i]) : '－'}`).join(' '));
+  L.push('曜日別の目標：' + WD.map((w, i) => { const gg = (S.settings.goals || {})[i]; return `${w}¥${gg === '' || gg == null ? S.settings.goal : gg}`; }).join(' ') + `／祝日¥${(S.settings.goals || {}).hol || S.settings.goal}`);
+  return L.join('\n');
+}
+async function aiSend(text) {
+  text = (text || '').trim(); if (!text || aiBusy) return;
+  if (!Sync.on()) return toast('設定でスプレッドシート連携をしてください');
+  aiMsgs.push({ r: 'u', t: text, at: Date.now() }); aiMsgs = aiMsgs.slice(-40); LS.set('dt.ai', aiMsgs);
+  aiBusy = true; if (tab === 'ai') render();
+  try {
+    const hist = aiMsgs.slice(-12).map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t }));
+    const r = await Sync.api({}, { action: 'ai', messages: hist, context: aiContext() });
+    aiMsgs.push({ r: 'a', t: r.text || '（返事が空でした）', at: Date.now() });
+  } catch (e) { aiMsgs.push({ r: 'a', t: '⚠ つながりませんでした：' + (e.message || e), at: Date.now() }); }
+  aiBusy = false; aiMsgs = aiMsgs.slice(-40); LS.set('dt.ai', aiMsgs); if (tab === 'ai') render();
+}
+
 /* ----- 設定 ----- */
 function swHTML(path, on) { return `<label class="sw"><input type="checkbox" data-sw="${path}" ${on ? 'checked' : ''}><span></span></label>`; }
 function vSet() {
@@ -717,7 +790,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.3.1</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.4.0</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
@@ -942,6 +1015,9 @@ async function act(k, el) {
     case 'syncNow': if (!Sync.on()) return toast('GASのURLを正しく入れてください'); toast('同期中…'); await Sync.run(true); return toast(Sync.state === 'ok' ? '同期しました' : '同期できませんでした。URLと合言葉を確認');
     case 'csvOut': return csvOutSheet();
     case 'csvIn': return csvInSheet();
+    case 'aiChip': { const c = AI_CHIPS[+el.dataset.i]; const ta = $('#aiText'); if (c[1].endsWith('：')) { ta.value = c[1]; ta.focus(); } else aiSend(c[1]); return; }
+    case 'aiSend': { const ta = $('#aiText'); const v = ta.value; ta.value = ''; return aiSend(v); }
+    case 'aiReset': aiMsgs = []; LS.set('dt.ai', aiMsgs); return render();
   }
 }
 
