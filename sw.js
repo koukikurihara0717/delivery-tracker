@@ -1,5 +1,5 @@
 // 配達トラッカー Service Worker（オフライン起動・更新・通知タップ）
-const VERSION = 'dt-v1.8.0';
+const VERSION = 'dt-v1.9.0';
 const EXT = 'dt-tiles';          // 地図タイル（更新しても消さない）
 const TILE_MAX = 400;            // タイル保存の上限枚数
 const CORE = [
