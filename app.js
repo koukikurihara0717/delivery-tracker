@@ -270,6 +270,7 @@ const Sync = {
         try { await this.api({}, { action: 'save', key, u, data: key === 'settings' ? syncedSettings() : data }); }
         catch (err) { S.dirty.add(key); LS.set('dt.dirty', [...S.dirty]); throw err; }
       }
+      if (Date.now() - (this.ctxAt || 0) > 10 * 60000) { this.ctxAt = Date.now(); try { await this.api({}, { action: 'ctx', text: aiContext() }); } catch (e) { } } // Claude用の「AI用まとめ」シートを更新
       this.pill('ok'); refresh(true);
     } catch (e) { console.warn('sync', e); this.pill(navigator.onLine ? 'err' : 'off'); this.schedule(60000); }
     this.busy = false;
@@ -374,7 +375,7 @@ function tick() {
   // 朝のプラン作成のお知らせ
   if (n.plan !== false) {
     const [ph, pm] = String(n.planTime || '10:15').split(':').map(Number); const tg = new Date(); tg.setHours(ph || 0, pm || 0, 0, 0); const td = today(), TP = S.settings.todayPlan;
-    if (now >= tg.getTime() && now < tg.getTime() + 10 * 60000 && !(TP && TP.date === td) && LS.get('dt.planSent', '') !== td) { LS.set('dt.planSent', td); notify('今日のクエストを送ってプランを作りましょう', 'AIタブでクエストのスクショを送ると、1日の稼働プランを作ります', 'plan'); }
+    if (now >= tg.getTime() && now < tg.getTime() + 10 * 60000 && !(TP && TP.date === td) && LS.get('dt.planSent', '') !== td) { LS.set('dt.planSent', td); notify('今日のクエストをClaudeに送りましょう', 'Claudeの配達チャットにクエストのスクショを送ると、1日のプランを作ります', 'plan'); }
   }
   // ピーク前
   if (n.peak && activeState() !== 'on') {
@@ -447,7 +448,6 @@ const TABS = [
   ['cal', 'カレンダー', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
   ['map', '地図', '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>'],
   ['ana', '分析', '<path d="M4 20V11M10 20V4M16 20v-6M22 20H2"/>'],
-  ['ai', 'AI', '<path d="M12 3l1.8 4.6L18 9.4l-4.2 1.8L12 16l-1.8-4.8L6 9.4l4.2-1.8z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>'],
   ['set', '設定', '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>']
 ];
 function renderTabs() { $('#tabs').innerHTML = TABS.map(([k, l, p]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>${l}</button>`).join(''); }
@@ -528,7 +528,6 @@ function vHome() {
   <div class="datenav"><button class="ib" data-act="prev">‹</button><div class="d" data-act="today">${dt.getMonth() + 1}月${dt.getDate()}日（${WD[dt.getDay()]}）<small>${isT ? '今日' : 'タップで今日へ'}</small></div><button class="ib" data-act="next">›</button></div>
   ${banner}
   <div class="card hero" id="hero">${heroHTML()}</div>
-  ${isT ? planHTML() : ''}
   <div class="card"><h3>稼働 <button class="btn g sm" data-act="editTime">時間を修正</button></h3><div id="timerbox">${timerHTML()}</div></div>
   <div class="card"><h3>会社別 <button class="btn g sm" data-act="bulk">まとめて入力</button></h3>
     ${Object.keys(ct).length ? comps().filter(c => ct[c.id]).map(c => `<div class="li"><span class="dot" style="background:${c.color}"></span><div class="grow"><b>${esc(c.name)}</b>${ct[c.id].q ? `<div class="t">うちクエスト <span style="color:var(--amber)">${yen(ct[c.id].q)}</span></div>` : ''}</div><span class="n sub">${ct[c.id].n}件</span><b class="n" style="min-width:84px;text-align:right">${yen(ct[c.id].s)}</b></div>`).join('') : '<div class="empty">下の「配達完了」で1件ずつ記録できます</div>'}
@@ -866,7 +865,6 @@ function vSet() {
   <div class="card"><h3>目標（1日の売上）</h3><label class="f" style="margin-top:0">基本の目標（空欄の曜日はこの金額）</label><input class="n" inputmode="numeric" data-set="goal" value="${esc(s.goal)}">
     <div class="grid4" style="margin-top:4px">${['日曜', '月曜', '火曜', '水曜', '木曜', '金曜', '土曜', '祝日'].map((w, i) => { const k = i === 7 ? 'hol' : String(i); const v = (s.goals || {})[k]; return `<div><label class="f">${w}</label><input class="n" style="padding:10px 6px;font-size:15px;text-align:center" inputmode="numeric" data-goal="${k}" value="${esc(v ?? '')}" placeholder="${esc(s.goal)}"></div>`; }).join('')}</div>
     <p class="sub" style="margin:8px 0 0">祝日は曜日より優先されます。今日の目標：${yen(goalFor(today()))}${isHoliday(today()) ? '（祝日）' : ''}</p></div>
-  <div class="card"><h3>AIコーチへのメモ</h3><p class="sub" style="margin-top:0">AIがいつも前提にするルールや事情（例：目標額はクエストを除く・クエストは全額貯金）</p><textarea data-set="aiMemo" rows="3" placeholder="例：目標額はクエスト報酬を除いて考える">${esc(s.aiMemo || '')}</textarea></div>
   <div class="card"><h3>配達会社</h3><p class="sub" style="margin-top:0">タップで表示/非表示</p>
     <div class="chips">${comps().map(c => `<span class="chip ${(s.hidden || []).includes(c.id) ? '' : 'on'}" data-act="toggleComp" data-id="${c.id}"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</span>`).join('')}</div>
     <div class="row" style="margin-top:12px"><input id="newComp" placeholder="会社を追加（例：menu）"><button class="btn sm" style="flex:none" data-act="addComp">追加</button></div></div>
@@ -879,7 +877,7 @@ function vSet() {
     <div class="setrow"><div class="grow"><b>目標の50%・100%到達</b></div>${swHTML('notif.goal', n.goal)}</div>
     <div class="setrow"><div class="grow"><b>終了押し忘れ</b><span class="sub">稼働中に移動も記録もない時間が続いたら</span></div>${swHTML('notif.idle', n.idle)}</div>
     <div class="row" style="margin-top:4px"><div><label class="f">何分で知らせる？</label><input class="n" inputmode="numeric" data-set="notif.idleMin" value="${esc(n.idleMin)}"></div><div><label class="f">ピーク何分前？</label><input class="n" inputmode="numeric" data-set="notif.lead" value="${esc(n.lead)}"></div></div>
-    <div class="setrow" style="margin-top:8px"><div class="grow"><b>朝のプラン作成のお知らせ</b><span class="sub">今日のプランをまだ作っていない時に「クエストを送ってプランを作ろう」と通知</span></div>${swHTML('notif.plan', n.plan !== false)}</div>
+    <div class="setrow" style="margin-top:8px"><div class="grow"><b>朝のプラン作成のお知らせ</b><span class="sub">「Claudeの配達チャットにクエストを送ろう」と通知</span></div>${swHTML('notif.plan', n.plan !== false)}</div>
     <div class="row" style="margin-top:4px"><div><label class="f">通知する時刻</label><input type="time" data-set="notif.planTime" value="${esc(n.planTime || '10:15')}"></div></div>
     <div class="setrow" style="margin-top:8px"><div class="grow"><b>ピーク前のお知らせ</b><span class="sub">稼働していない時に通知</span></div>${swHTML('notif.peak', n.peak)}</div>
     ${(n.peaks || []).map((p, i) => `<div class="row" style="margin-top:6px"><input data-peak="${i}" data-k="label" value="${esc(p.label)}"><input type="time" data-peak="${i}" data-k="time" value="${esc(p.time)}"><button class="x" style="flex:none" data-act="delPeak" data-i="${i}">×</button></div>`).join('')}
@@ -899,7 +897,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.8.0</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.9.0</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
