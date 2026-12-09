@@ -45,7 +45,7 @@ const DEFAULT_SETTINGS = {
   goal: 15000,
   companies: DEFAULT_COMPANIES,
   hidden: ['wolt'],
-  notif: { goal: true, idle: true, idleMin: 45, peak: true, lead: 15, peaks: [{ label: 'ランチ', time: '11:00' }, { label: 'ディナー', time: '17:30' }] },
+  notif: { goal: true, idle: true, idleMin: 45, peak: true, lead: 15, plan: true, planTime: '10:15', peaks: [{ label: 'ランチ', time: '11:00' }, { label: 'ディナー', time: '17:30' }] },
   discord: { url: '', auto: true, image: true },
   lastComp: 'uber',
   recent: [],
@@ -371,6 +371,11 @@ function tick() {
     const la = lastActivity();
     if (la && now - la > (n.idleMin || 45) * 60000 && idleSentFor !== la) { idleSentFor = la; notify('稼働終了し忘れていませんか？', `${n.idleMin}分間、移動も配達記録もありません`, 'idle'); }
   }
+  // 朝のプラン作成のお知らせ
+  if (n.plan !== false) {
+    const [ph, pm] = String(n.planTime || '10:15').split(':').map(Number); const tg = new Date(); tg.setHours(ph || 0, pm || 0, 0, 0); const td = today(), TP = S.settings.todayPlan;
+    if (now >= tg.getTime() && now < tg.getTime() + 10 * 60000 && !(TP && TP.date === td) && LS.get('dt.planSent', '') !== td) { LS.set('dt.planSent', td); notify('今日のクエストを送ってプランを作りましょう', 'AIタブでクエストのスクショを送ると、1日の稼働プランを作ります', 'plan'); }
+  }
   // ピーク前
   if (n.peak && activeState() !== 'on') {
     const sent = LS.get('dt.peakSent', {}); const td = today(); sent[td] = sent[td] || [];
@@ -504,6 +509,16 @@ function paintGps() {
   const showing = S.active && S.active.date === cur;
   el.innerHTML = `<span>GPS <b style="color:${GPS.status === 'on' ? 'var(--acc)' : GPS.status === 'err' ? 'var(--red)' : 'var(--text)'}">${showing ? label : '—'}</b></span>${showing && GPS.acc ? `<span>精度 <b>±${GPS.acc}m</b></span>` : ''}<span>GPS距離 <b class="n">${d ? (((d.gpsM || 0) + (d.gpsEstM || 0)) / 1000).toFixed(2) : '0.00'}km</b></span>${d && d.gpsEstM > 0 ? `<span>うち補完 <b class="n">${(d.gpsEstM / 1000).toFixed(1)}km</b></span>` : ''}${wakeLock ? '<span>画面ON維持中</span>' : (showing && D.wakeLock && ['on'].includes(activeState()) ? '<span style="color:var(--amber)">画面ON維持は非対応（自動ロックを「なし」に）</span>' : '')}`;
 }
+function planHTML() { // 今日のプラン（AIが作成）
+  const P = S.settings.todayPlan; if (!P || P.date !== today() || !(P.blocks || []).length) return '';
+  const now = new Date(), nm = now.getHours() * 60 + now.getMinutes(), mm = s => { const [h, m] = String(s).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  let due = 0; P.blocks.forEach(b => { const f = mm(b.from), t = mm(b.to); if (nm >= t) due += +b.n || 0; else if (nm > f) due += (+b.n || 0) * (nm - f) / Math.max(1, t - f); });
+  const d = getDay(today()), done = d ? dCount(d) : 0, diff = Math.round(done - due);
+  return `<div class="card"><h3>今日のプラン <span class="n" style="text-transform:none;letter-spacing:0">${hhmm(P.at)} 作成</span></h3>
+    ${P.blocks.map(b => { const on = nm >= mm(b.from) && nm < mm(b.to), past = nm >= mm(b.to); return `<div class="li" style="${on ? 'border-left:3px solid var(--acc);padding-left:8px;' : ''}${past ? 'opacity:.45' : ''}"><span class="n t" style="width:92px;flex:none">${esc(b.from)}〜${esc(b.to)}</span><div class="grow"><b>${esc(b.co || '')} ${esc(b.n)}件</b>${b.memo ? `<div class="t">${esc(b.memo)}</div>` : ''}</div>${+b.bonus ? `<span class="n" style="color:var(--acc)">+${yen(+b.bonus)}</span>` : ''}</div>`; }).join('')}
+    <p class="sub" style="margin:8px 0 0">合計 ${esc(P.n ?? '－')}件・見込み ${+P.est ? yen(+P.est) : '－'}<br>今ごろの予定 ${Math.round(due)}件 → 実績 ${done}件（${diff >= 0 ? '+' : ''}${diff}件）</p>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="planAi">AIで立て直す</button><button class="btn g sm" data-act="planClear">消す</button></div></div>`;
+}
 function vHome() {
   const d = getDay(cur) || newDay(), dt = parseD(cur), isT = cur === today();
   const ct = compTotals(d);
@@ -513,6 +528,7 @@ function vHome() {
   <div class="datenav"><button class="ib" data-act="prev">‹</button><div class="d" data-act="today">${dt.getMonth() + 1}月${dt.getDate()}日（${WD[dt.getDay()]}）<small>${isT ? '今日' : 'タップで今日へ'}</small></div><button class="ib" data-act="next">›</button></div>
   ${banner}
   <div class="card hero" id="hero">${heroHTML()}</div>
+  ${isT ? planHTML() : ''}
   <div class="card"><h3>稼働 <button class="btn g sm" data-act="editTime">時間を修正</button></h3><div id="timerbox">${timerHTML()}</div></div>
   <div class="card"><h3>会社別 <button class="btn g sm" data-act="bulk">まとめて入力</button></h3>
     ${Object.keys(ct).length ? comps().filter(c => ct[c.id]).map(c => `<div class="li"><span class="dot" style="background:${c.color}"></span><div class="grow"><b>${esc(c.name)}</b>${ct[c.id].q ? `<div class="t">うちクエスト <span style="color:var(--amber)">${yen(ct[c.id].q)}</span></div>` : ''}</div><span class="n sub">${ct[c.id].n}件</span><b class="n" style="min-width:84px;text-align:right">${yen(ct[c.id].s)}</b></div>`).join('') : '<div class="empty">下の「配達完了」で1件ずつ記録できます</div>'}
@@ -796,6 +812,8 @@ function aiContext() {
   // 月別の推移
   const months = Object.keys(S.months).sort().slice(-6);
   if (months.length) L.push('月別の推移：' + months.map(k => { const a = monthAgg(k); return `${k} ¥${a.s}（${a.wd}日・${a.n}件・時給${a.min > 5 ? '¥' + Math.round(a.sd / (a.min / 60)) : '－'}）`; }).join('／'));
+  const TP = S.settings.todayPlan;
+  if (TP && TP.date === today() && (TP.blocks || []).length) L.push(`今日のプラン（${hhmm(TP.at)}に作成）：` + TP.blocks.map(b => `${b.from}〜${b.to} ${b.co || ''} ${b.n}件${b.bonus ? ` クエスト+¥${b.bonus}` : ''}`).join('／') + `／合計${TP.n ?? '－'}件・見込み¥${TP.est ?? '－'}`);
   if ((S.settings.aiMemo || '').trim()) L.push('こうきのメモ（前提・ルール。必ず従う）：' + S.settings.aiMemo.trim());
   return L.join('\n');
 }
@@ -811,7 +829,7 @@ async function aiSend(text) {
     const hist = aiMsgs.slice(-20).map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: (m.t || '（スクショを送信）') + (m.r === 'u' && m.hasImg && m !== last ? '\n[この時スクショを送信]' : '') }));
     const r = await Sync.api({}, { action: 'ai', reqId: rid, messages: hist, context: aiContext(), images: imgs.flatMap(x => x.tiles || [{ data: x.data, type: x.type }]), tiled: true });
     LS.set('dt.aiPending', null);
-    aiMsgs.push({ r: 'a', t: r.text || '（返事が空でした）', at: Date.now() });
+    aiMsgs.push({ r: 'a', t: aiTakePlan(r.text) || '（返事が空でした）', at: Date.now() });
   } catch (e) {
     if (e instanceof TypeError) { aiBusy = false; return aiPoll(); } // 通信が切れた → サーバーで出来上がった答えを取りに行く
     LS.set('dt.aiPending', null); aiMsgs.push({ r: 'a', t: '⚠ つながりませんでした：' + (e.message || e), at: Date.now() });
@@ -819,6 +837,11 @@ async function aiSend(text) {
   aiBusy = false; aiMsgs = aiMsgs.slice(-40); LS.set('dt.ai', aiMsgs); if (tab === 'ai') render();
 }
 
+function aiTakePlan(t) { // AIの返事に付いたプランのデータ（```plan … ```）を取り出してホームに保存
+  t = String(t || ''); const m = t.match(/```plan\s*([\s\S]*?)```/); if (!m) return t;
+  try { const p = JSON.parse(m[1]); if (Array.isArray(p.blocks) && p.blocks.length) { S.settings.todayPlan = Object.assign({}, p, { date: today(), at: Date.now() }); saveSettings(); } } catch (e) { }
+  return t.replace(m[0], '').trim();
+}
 let aiPolling = false;
 async function aiPoll() { // 送信中にアプリを閉じた答えを、開き直したときに受け取る
   const p = LS.get('dt.aiPending', null); if (!p || !p.id || aiPolling || !Sync.on()) return;
@@ -831,7 +854,7 @@ async function aiPoll() { // 送信中にアプリを閉じた答えを、開き
     await new Promise(res => setTimeout(res, 4000));
   }
   aiPolling = false;
-  if (r) { LS.set('dt.aiPending', null); aiMsgs.push({ r: 'a', t: r.ok ? (r.text || '（返事が空でした）') : '⚠ ' + (r.error || 'エラー'), at: Date.now() }); aiMsgs = aiMsgs.slice(-40); LS.set('dt.ai', aiMsgs); }
+  if (r) { LS.set('dt.aiPending', null); aiMsgs.push({ r: 'a', t: r.ok ? (aiTakePlan(r.text) || '（返事が空でした）') : '⚠ ' + (r.error || 'エラー'), at: Date.now() }); aiMsgs = aiMsgs.slice(-40); LS.set('dt.ai', aiMsgs); }
   aiBusy = false; if (tab === 'ai') render();
 }
 
@@ -856,6 +879,8 @@ function vSet() {
     <div class="setrow"><div class="grow"><b>目標の50%・100%到達</b></div>${swHTML('notif.goal', n.goal)}</div>
     <div class="setrow"><div class="grow"><b>終了押し忘れ</b><span class="sub">稼働中に移動も記録もない時間が続いたら</span></div>${swHTML('notif.idle', n.idle)}</div>
     <div class="row" style="margin-top:4px"><div><label class="f">何分で知らせる？</label><input class="n" inputmode="numeric" data-set="notif.idleMin" value="${esc(n.idleMin)}"></div><div><label class="f">ピーク何分前？</label><input class="n" inputmode="numeric" data-set="notif.lead" value="${esc(n.lead)}"></div></div>
+    <div class="setrow" style="margin-top:8px"><div class="grow"><b>朝のプラン作成のお知らせ</b><span class="sub">今日のプランをまだ作っていない時に「クエストを送ってプランを作ろう」と通知</span></div>${swHTML('notif.plan', n.plan !== false)}</div>
+    <div class="row" style="margin-top:4px"><div><label class="f">通知する時刻</label><input type="time" data-set="notif.planTime" value="${esc(n.planTime || '10:15')}"></div></div>
     <div class="setrow" style="margin-top:8px"><div class="grow"><b>ピーク前のお知らせ</b><span class="sub">稼働していない時に通知</span></div>${swHTML('notif.peak', n.peak)}</div>
     ${(n.peaks || []).map((p, i) => `<div class="row" style="margin-top:6px"><input data-peak="${i}" data-k="label" value="${esc(p.label)}"><input type="time" data-peak="${i}" data-k="time" value="${esc(p.time)}"><button class="x" style="flex:none" data-act="delPeak" data-i="${i}">×</button></div>`).join('')}
     <button class="btn g sm" style="margin-top:8px" data-act="addPeak">＋ ピークを追加</button>
@@ -874,7 +899,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.7.2</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.8.0</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
@@ -1053,6 +1078,8 @@ async function act(k, el) {
     case 'prev': return shift(-1);
     case 'next': return shift(1);
     case 'today': cur = today(); return render();
+    case 'planAi': { const d = getDay(today()); tab = 'ai'; render(); scrollTo(0, 0); aiSend(`途中経過です。今${d ? dCount(d) : 0}件・売上${yen(d ? dSales(d) : 0)}です。今日のプランの残りを立て直してください。`); return; }
+    case 'planClear': S.settings.todayPlan = null; saveSettings(); return render();
     case 'gotoActive': cur = S.active.date; return render();
     case 'mPrev': return mshift(-1);
     case 'mNext': return mshift(1);
