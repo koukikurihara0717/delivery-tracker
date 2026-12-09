@@ -779,6 +779,10 @@ function aiContext() {
   if (pm > 60) L.push(`配達ペース（直近60日・配達のみ）：平均${(pn / (pm / 60)).toFixed(1)}件/時・1件あたり平均¥${Math.round(ps / Math.max(1, pn))}`);
   const HB = HS.map((h, i) => ({ i, ...h })).filter(h => h.min >= 60).map(h => `${h.i}時台 ${(h.n / (h.min / 60)).toFixed(1)}件/時`);
   if (HB.length) L.push('時間帯別の件数ペース：' + HB.join('、'));
+  const cf = ymd(new Date(Date.now() - 30 * 86400000)), CS = {};
+  for (const [k, d] of allDays()) { if (k < cf) continue; for (const e of d.entries) { if (e.quest) continue; const x = CS[e.c] || (CS[e.c] = { n: 0, s: 0 }); x.n += (+e.n || 1); x.s += eTotal(e); } }
+  const CL = Object.entries(CS).filter(([, x]) => x.n > 0).sort((a, b) => b[1].n - a[1].n).map(([c, x]) => `${compOf(c).name} ¥${Math.round(x.s / x.n)}（${x.n}件）`);
+  if (CL.length) L.push('会社別の1件平均（直近30日・クエスト除く）：' + CL.join('、'));
   const wdS = Array(7).fill(0), wdN = Array(7).fill(0); allDays().forEach(([k, dd]) => { const v = dSales(dd); if (v > 0) { const w = parseD(k).getDay(); wdS[w] += v; wdN[w]++; } });
   L.push('曜日別の平均売上：' + WD.map((w, i) => `${w}${wdN[i] ? '¥' + Math.round(wdS[i] / wdN[i]) : '－'}`).join(' '));
   L.push('曜日別の目標：' + WD.map((w, i) => { const gg = (S.settings.goals || {})[i]; return `${w}¥${gg === '' || gg == null ? S.settings.goal : gg}`; }).join(' ') + `／祝日¥${(S.settings.goals || {}).hol || S.settings.goal}`);
@@ -870,7 +874,7 @@ function vSet() {
     <p class="sub" style="margin:10px 0 0">設定するとスマホとPCで同じデータが見られ、機種変更しても消えません。</p>
   </div>
   <div class="card"><h3>データ</h3><div class="btns"><button class="btn g sm" data-act="csvOut">CSV書き出し</button><button class="btn g sm" data-act="csvIn">CSV読み込み</button></div>
-    <p class="sub" style="margin:10px 0 0">バージョン 1.7.1</p></div>`;
+    <p class="sub" style="margin:10px 0 0">バージョン 1.7.2</p></div>`;
 }
 function setPath(path, v) { // dev.〜 は端末だけの設定
   const dev = path.startsWith('dev.'); const ks = (dev ? path.slice(4) : path).split('.'); let o = dev ? D : S.settings; while (ks.length > 1) o = o[ks.shift()]; o[ks[0]] = v;
